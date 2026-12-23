@@ -29,8 +29,13 @@ export function resetStartTime() {
     startTime = Date.now();
 }
 
-export function login() {
-    client.login();
+export async function login() {
+    try {
+        await client.login();
+        return true;
+    } catch (err: any) {
+        console.log('[ERROR] Unable to start Rich Presence. Is Discord open?');
+    }
 }
 
 export function clearActivity() {

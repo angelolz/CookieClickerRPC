@@ -12,7 +12,12 @@ DRP.gameVersion = '2.053';
 
 //other global vars
 let cycleIndex = -1;
-let notified = false; //for the steam update notif to not show twice lol
+let lastActivityPayload = '';
+let lastActivitySentAt = 0;
+let reconnectTimer = null;
+const RECONNECT_DELAY = 1000;
+const CYCLE_DELAY = 10000;
+let connectionErrorNotified = false;
 
 DRP.launch = function () {
     DRP.defaultConfig = {
@@ -106,11 +111,18 @@ DRP.launch = function () {
 
     //websocket and update checker
     DRP.setupWebSocket = function () {
-        DRP.ws = new WebSocket('ws://localhost:6969/');
+        DRP.connectWebSocket();
+    };
+
+    DRP.connectWebSocket = function () {
+        DRP.ws = new WebSocket('ws://127.0.0.1:6969/');
 
         DRP.ws.onopen = function () {
             console.log('[rich presence] established connection to websocket!');
             DRP.wsCon = true;
+            RECONNECT_DELAY = 1000;
+            connectionErrorNotified = false;
+            lastActivityPayload = '';
             Game.registerHook('check', sendData);
             Game.Notify(
                 'Started Rich Presence Server!',
@@ -122,18 +134,19 @@ DRP.launch = function () {
         };
 
         DRP.ws.onclose = function () {
-            if (DRP.wsCon) {
-                lostConnection();
-            }
+            if (DRP.wsCon) lostConnection();
+            else scheduleReconnect();
         };
 
         DRP.ws.onerror = function () {
-            Game.Notify(
-                "Couldn't connect to Rich Presence Server!",
-                'Please check if the app is open.',
-                [1, 7]
-            );
-            Game.registerHook('check', reconnect);
+            if (!connectionErrorNotified) {
+                Game.Notify(
+                    "Couldn't connect to Rich Presence Server!",
+                    'Please check if the app is open.',
+                    [1, 7]
+                );
+                connectionErrorNotified = true;
+            }
         };
     };
 
@@ -291,6 +304,94 @@ DRP.launch = function () {
         }
     };
 
+    DRP.getActivity = function () {
+        let activity = {
+            type: 0, // ActivityType.Playing
+            details: `${DRP.nFormat(
+                Game.cookies,
+                DRP.config.COOKIES_LONG_SCALE
+            )} cookies`,
+            state: `${DRP.nFormat(
+                Game.cookiesPs * (1 - Game.cpsSucked),
+                DRP.config.COOKIES_LONG_SCALE
+            )} per second`,
+            assets: {
+                large_image: 'icon',
+                large_text: 'CookieClickerRPC by angelolz'
+            }
+        };
+
+        const currentMode =
+            DRP.config.SMALL_ICON_MODE == 5
+                ? cycleIndex
+                : DRP.config.SMALL_ICON_MODE;
+
+        switch (currentMode) {
+            case 0:
+                activity.assets.small_image = 'legacy';
+                activity.assets.small_text = `Prestige Lv. ${DRP.nFormat(
+                    Game.prestige,
+                    DRP.config.PRESTIGE_LONG_SCALE
+                )} with ${Game.resets} ascends`;
+                break;
+            case 1:
+                activity.assets.small_image =
+                    Game.lumps === -1
+                        ? 'normal'
+                        : DRP.lumpType(Game.lumpCurrentType);
+                activity.assets.small_text =
+                    Game.lumps === -1
+                        ? 'Not growing any sugar lumps'
+                        : `${Game.lumps} sugar lumps | Growing a ${DRP.lumpType(
+                              Game.lumpCurrentType
+                          )} lump`;
+                break;
+            case 2:
+                activity.assets.small_image = 'cursor';
+                activity.assets.small_text = `${DRP.nFormat(
+                    Game.cookieClicks
+                )} clicks | ${DRP.nFormat(
+                    Game.computedMouseCps
+                )} cookies per click`;
+                break;
+            case 3:
+                activity.assets.small_image = 'goldencookie';
+                activity.assets.small_text = `${DRP.nFormat(
+                    Game.goldenClicks
+                )} GCs clicked | ${DRP.nFormat(
+                    Game.missedGoldenClicks
+                )} GCs missed`;
+                break;
+            case 4:
+                if (Game.season !== '') {
+                    activity.assets.small_image = Game.season;
+                    activity.assets.small_text = `${DRP.getSeasonName(
+                        Game.season
+                    )} | ${DRP.getDrops(Game.season)}`;
+                }
+                break;
+        }
+
+        return activity;
+    };
+
+    DRP.startCycle = function () {
+        if (DRP.cycleTask || DRP.config.SMALL_ICON_MODE != 5) return;
+
+        cycleIndex = 0;
+        DRP.cycleTask = setInterval(function () {
+            cycleIndex = (cycleIndex + 1) % 5;
+        }, CYCLE_DELAY);
+    };
+
+    DRP.stopCycle = function () {
+        if (!DRP.cycleTask) return;
+
+        clearInterval(DRP.cycleTask);
+        DRP.cycleTask = null;
+        cycleIndex = -1;
+    };
+
     //INIT MOD
     if (CCSE.ConfirmGameVersion(DRP.name, DRP.version, DRP.gameVersion))
         Game.registerMod(DRP.id, DRP);
@@ -307,31 +408,24 @@ if (!DRP.isLoaded) {
 
 //websocket functions
 function sendData() {
-    DRP.ws.send(
-        `{
-			"version": "${DRP.version}",
-			"cookies": "${DRP.nFormat(Game.cookies, DRP.config.COOKIES_LONG_SCALE)}",
-			"cookiesPerSecond":"${DRP.nFormat(
-                Game.cookiesPs * (1 - Game.cpsSucked),
-                DRP.config.COOKIES_LONG_SCALE
-            )}",
-			"prestigeLevel":"${DRP.nFormat(Game.prestige, DRP.config.PRESTIGE_LONG_SCALE)}",
-			"resets":"${Game.resets.toString()}",
-			"lumps":"${Game.lumps}",
-			"lumpStatus":"${DRP.lumpType(Game.lumpCurrentType)}",
-			"clicks":"${DRP.nFormat(Game.cookieClicks)}",
-			"cookiesPerClick":"${DRP.nFormat(Game.computedMouseCps)}",
-			"season":"${Game.season}",
-			"seasonName":"${DRP.getSeasonName(Game.season)}",
-			"drops":"${DRP.getDrops(Game.season)}",
-			"goldenCookiesClicked":"${DRP.nFormat(Game.goldenClicks)}",
-			"goldenCookiesMissed":"${DRP.nFormat(Game.missedGoldenClicks)}",
-			"config": {
-				"smallIconMode": ${DRP.config.SMALL_ICON_MODE},
-                "cycle": ${DRP.config.SMALL_ICON_MODE == 5}
-			}
-		}`
-    );
+    if (DRP.config.SMALL_ICON_MODE == 5) DRP.startCycle();
+    else DRP.stopCycle();
+
+    if (!DRP.ws || DRP.ws.readyState !== WebSocket.OPEN) return;
+
+    const payload = JSON.stringify({
+        version: DRP.version,
+        activity: DRP.getActivity()
+    });
+    const now = Date.now();
+
+    // Cookie Clicker's check hook runs much more often than Discord needs.
+    if (now - lastActivitySentAt < 1000 || payload === lastActivityPayload)
+        return;
+
+    DRP.ws.send(payload);
+    lastActivityPayload = payload;
+    lastActivitySentAt = now;
 }
 
 function lostConnection() {
@@ -345,23 +439,16 @@ function lostConnection() {
         [1, 7]
     );
     Game.removeHook('check', sendData);
-    Game.registerHook('check', reconnect);
+    scheduleReconnect();
 }
 
-function reconnect() {
-    if (!DRP.wsCon) {
-        DRP.ws = new WebSocket('ws://localhost:6969');
+function scheduleReconnect() {
+    if (reconnectTimer) return;
 
-        DRP.ws.onopen = function (event) {
-            console.log('[rich presence] Reconnected to websocket!');
-            DRP.wsCon = true;
-            Game.Notify('Reconnected to Rich Presence Server!', '', [4, 5]);
-            Game.removeHook('check', reconnect);
-            Game.registerHook('check', sendData);
-        };
+    reconnectTimer = setTimeout(function () {
+        reconnectTimer = null;
+        DRP.connectWebSocket();
+    }, RECONNECT_DELAY);
 
-        DRP.ws.onclose = function (event) {
-            if (DRP.wsCon) lostConnection();
-        };
-    }
+    RECONNECT_DELAY = Math.min(RECONNECT_DELAY * 2, CYCLE_DELAY);
 }

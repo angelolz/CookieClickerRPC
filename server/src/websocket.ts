@@ -1,13 +1,20 @@
 import { WebSocketServer } from 'ws';
-import { client, clearActivity, resetStartTime } from './discord';
-import { updatePresence } from './presence';
+import {
+    setActivity,
+    clearActivity,
+    resetStartTime,
+    getStartTime,
+} from './discord';
 import { PORT, VERSION } from './constants';
 
 let outdatedVersionWarned = false;
 let jsonParseErrorWarned = false;
 
 export function startWebSocketServer() {
-    const server = new WebSocketServer({ port: PORT });
+    const server = new WebSocketServer({
+        host: '127.0.0.1',
+        port: PORT,
+    });
 
     server.on('connection', (ws) => {
         console.log('[INFO] Opened a connection with Cookie Clicker.');
@@ -33,7 +40,16 @@ export function startWebSocketServer() {
                     outdatedVersionWarned = true;
                 }
 
-                updatePresence(res);
+                if (!res.activity || typeof res.activity !== 'object') {
+                    throw new Error(
+                        'Message did not contain an activity object'
+                    );
+                }
+
+                setActivity({
+                    ...res.activity,
+                    timestamps: { start: getStartTime() },
+                });
             } catch (err) {
                 if (!jsonParseErrorWarned) {
                     console.error(
