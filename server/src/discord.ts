@@ -14,7 +14,7 @@ client.on('ready', () => {
 });
 
 client.on('disconnected', () => {
-    console.log('[WARN] Disconnected from Discord');
+    console.log('[WARN] Disconnected from Discord.');
 });
 
 client.on('error', (err) => {
